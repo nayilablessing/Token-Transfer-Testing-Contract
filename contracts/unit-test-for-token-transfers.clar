@@ -4,12 +4,17 @@
 (define-constant err-owner-only (err u100))
 (define-constant err-insufficient-balance (err u101))
 (define-constant err-invalid-amount (err u102))
+(define-constant err-not-authorized (err u103))
 
 (define-data-var token-name (string-ascii 32) "TEST")
 (define-data-var token-symbol (string-ascii 10) "TST")
 (define-data-var token-decimals uint u6)
 (define-data-var token-uri (optional (string-utf8 256)) none)
 (define-data-var total-supply uint u0)
+
+(define-map allowances 
+    { owner: principal, spender: principal } 
+    { amount: uint })
 
 (define-public (initialize (name (string-ascii 32)) 
                          (symbol (string-ascii 10)) 
@@ -66,3 +71,25 @@
 
 (define-read-only (get-token-balance (who principal))
     (ok (ft-get-balance test-token who)))
+
+(define-public (approve (spender principal) (amount uint))
+    (begin
+        (asserts! (not (is-eq tx-sender spender)) err-invalid-amount)
+        (map-set allowances 
+            { owner: tx-sender, spender: spender } 
+            { amount: amount })
+        (ok true)))
+
+(define-public (transfer-from (amount uint) (owner principal) (recipient principal))
+    (let ((current-allowance (default-to u0 (get amount (map-get? allowances { owner: owner, spender: tx-sender })))))
+        (begin
+            (asserts! (>= current-allowance amount) err-not-authorized)
+            (asserts! (> amount u0) err-invalid-amount)
+            (try! (ft-transfer? test-token amount owner recipient))
+            (map-set allowances 
+                { owner: owner, spender: tx-sender } 
+                { amount: (- current-allowance amount) })
+            (ok true))))
+
+(define-read-only (get-allowance (owner principal) (spender principal))
+    (ok (default-to u0 (get amount (map-get? allowances { owner: owner, spender: spender })))))
