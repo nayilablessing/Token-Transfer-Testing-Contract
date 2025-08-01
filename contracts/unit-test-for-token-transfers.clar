@@ -1,0 +1,114 @@
+(define-fungible-token test-token)
+
+(define-constant contract-owner tx-sender)
+(define-constant err-owner-only (err u100))
+(define-constant err-insufficient-balance (err u101))
+(define-constant err-invalid-amount (err u102))
+(define-constant err-not-authorized (err u103))
+(define-constant err-contract-paused (err u104))
+
+(define-data-var token-name (string-ascii 32) "TEST")
+(define-data-var token-symbol (string-ascii 10) "TST")
+(define-data-var token-decimals uint u6)
+(define-data-var token-uri (optional (string-utf8 256)) none)
+(define-data-var total-supply uint u0)
+(define-data-var contract-paused bool false)
+
+(define-map allowances 
+    { owner: principal, spender: principal } 
+    { amount: uint })
+
+(define-public (initialize (name (string-ascii 32)) 
+                         (symbol (string-ascii 10)) 
+                         (decimals uint)
+                         (uri (optional (string-utf8 256))))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set token-name name)
+        (var-set token-symbol symbol)
+        (var-set token-decimals decimals)
+        (var-set token-uri uri)
+        (ok true)))
+
+(define-public (mint (amount uint) (recipient principal))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (> amount u0) err-invalid-amount)
+        (try! (ft-mint? test-token amount recipient))
+        (var-set total-supply (+ (var-get total-supply) amount))
+        (ok true)))
+
+(define-public (transfer (amount uint) (sender principal) (recipient principal))
+    (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (is-eq tx-sender sender) err-owner-only)
+        (asserts! (> amount u0) err-invalid-amount)
+        (try! (ft-transfer? test-token amount sender recipient))
+        (ok true)))
+
+(define-public (burn (amount uint) (owner principal))
+    (begin
+        (asserts! (is-eq tx-sender owner) err-owner-only)
+        (asserts! (> amount u0) err-invalid-amount)
+        (try! (ft-burn? test-token amount owner))
+        (var-set total-supply (- (var-get total-supply) amount))
+        (ok true)))
+
+(define-read-only (get-name)
+    (ok (var-get token-name)))
+
+(define-read-only (get-symbol)
+    (ok (var-get token-symbol)))
+
+(define-read-only (get-decimals)
+    (ok (var-get token-decimals)))
+
+(define-read-only (get-token-uri)
+    (ok (var-get token-uri)))
+
+(define-read-only (get-total-supply)
+    (ok (var-get total-supply)))
+
+(define-read-only (get-balance (owner principal))
+    (ok (ft-get-balance test-token owner)))
+
+(define-read-only (get-token-balance (who principal))
+    (ok (ft-get-balance test-token who)))
+
+(define-public (approve (spender principal) (amount uint))
+    (begin
+        (asserts! (not (is-eq tx-sender spender)) err-invalid-amount)
+        (map-set allowances 
+            { owner: tx-sender, spender: spender } 
+            { amount: amount })
+        (ok true)))
+
+(define-public (transfer-from (amount uint) (owner principal) (recipient principal))
+    (let ((current-allowance (default-to u0 (get amount (map-get? allowances { owner: owner, spender: tx-sender })))))
+        (begin
+            (asserts! (not (var-get contract-paused)) err-contract-paused)
+            (asserts! (>= current-allowance amount) err-not-authorized)
+            (asserts! (> amount u0) err-invalid-amount)
+            (try! (ft-transfer? test-token amount owner recipient))
+            (map-set allowances 
+                { owner: owner, spender: tx-sender } 
+                { amount: (- current-allowance amount) })
+            (ok true))))
+
+(define-read-only (get-allowance (owner principal) (spender principal))
+    (ok (default-to u0 (get amount (map-get? allowances { owner: owner, spender: spender })))))
+
+(define-public (pause-contract)
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set contract-paused true)
+        (ok true)))
+
+(define-public (unpause-contract)
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set contract-paused false)
+        (ok true)))
+
+(define-read-only (is-paused)
+    (ok (var-get contract-paused)))
