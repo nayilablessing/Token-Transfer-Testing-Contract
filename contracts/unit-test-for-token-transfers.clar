@@ -5,12 +5,14 @@
 (define-constant err-insufficient-balance (err u101))
 (define-constant err-invalid-amount (err u102))
 (define-constant err-not-authorized (err u103))
+(define-constant err-contract-paused (err u104))
 
 (define-data-var token-name (string-ascii 32) "TEST")
 (define-data-var token-symbol (string-ascii 10) "TST")
 (define-data-var token-decimals uint u6)
 (define-data-var token-uri (optional (string-utf8 256)) none)
 (define-data-var total-supply uint u0)
+(define-data-var contract-paused bool false)
 
 (define-map allowances 
     { owner: principal, spender: principal } 
@@ -38,6 +40,7 @@
 
 (define-public (transfer (amount uint) (sender principal) (recipient principal))
     (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
         (asserts! (is-eq tx-sender sender) err-owner-only)
         (asserts! (> amount u0) err-invalid-amount)
         (try! (ft-transfer? test-token amount sender recipient))
@@ -83,6 +86,7 @@
 (define-public (transfer-from (amount uint) (owner principal) (recipient principal))
     (let ((current-allowance (default-to u0 (get amount (map-get? allowances { owner: owner, spender: tx-sender })))))
         (begin
+            (asserts! (not (var-get contract-paused)) err-contract-paused)
             (asserts! (>= current-allowance amount) err-not-authorized)
             (asserts! (> amount u0) err-invalid-amount)
             (try! (ft-transfer? test-token amount owner recipient))
@@ -93,3 +97,18 @@
 
 (define-read-only (get-allowance (owner principal) (spender principal))
     (ok (default-to u0 (get amount (map-get? allowances { owner: owner, spender: spender })))))
+
+(define-public (pause-contract)
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set contract-paused true)
+        (ok true)))
+
+(define-public (unpause-contract)
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set contract-paused false)
+        (ok true)))
+
+(define-read-only (is-paused)
+    (ok (var-get contract-paused)))
