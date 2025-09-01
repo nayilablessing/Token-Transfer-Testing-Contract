@@ -6,6 +6,8 @@
 (define-constant err-invalid-amount (err u102))
 (define-constant err-not-authorized (err u103))
 (define-constant err-contract-paused (err u104))
+(define-constant err-timelock-not-expired (err u105))
+(define-constant err-timelock-not-found (err u106))
 
 (define-data-var token-name (string-ascii 32) "TEST")
 (define-data-var token-symbol (string-ascii 10) "TST")
@@ -13,10 +15,15 @@
 (define-data-var token-uri (optional (string-utf8 256)) none)
 (define-data-var total-supply uint u0)
 (define-data-var contract-paused bool false)
+(define-data-var timelock-counter uint u0)
 
 (define-map allowances 
     { owner: principal, spender: principal } 
     { amount: uint })
+
+(define-map timelocks
+    { id: uint }
+    { sender: principal, recipient: principal, amount: uint, unlock-time: uint })
 
 (define-public (initialize (name (string-ascii 32)) 
                          (symbol (string-ascii 10)) 
@@ -112,3 +119,37 @@
 
 (define-read-only (is-paused)
     (ok (var-get contract-paused)))
+
+(define-public (create-timelock (recipient principal) (amount uint) (unlock-blocks uint))
+    (let ((timelock-id (var-get timelock-counter))
+          (unlock-time (+ stacks-block-height unlock-blocks)))
+        (begin
+            (asserts! (> amount u0) err-invalid-amount)
+            (asserts! (> unlock-blocks u0) err-invalid-amount)
+            (try! (ft-transfer? test-token amount tx-sender (as-contract tx-sender)))
+            (map-set timelocks
+                { id: timelock-id }
+                { sender: tx-sender, recipient: recipient, amount: amount, unlock-time: unlock-time })
+            (var-set timelock-counter (+ timelock-id u1))
+            (ok timelock-id))))
+
+(define-public (claim-timelock (timelock-id uint))
+    (let ((timelock-data (unwrap! (map-get? timelocks { id: timelock-id }) err-timelock-not-found)))
+        (begin
+            (asserts! (>= stacks-block-height (get unlock-time timelock-data)) err-timelock-not-expired)
+            (asserts! (is-eq tx-sender (get recipient timelock-data)) err-not-authorized)
+            (try! (as-contract (ft-transfer? test-token (get amount timelock-data) tx-sender (get recipient timelock-data))))
+            (map-delete timelocks { id: timelock-id })
+            (ok true))))
+
+(define-read-only (get-timelock (timelock-id uint))
+    (map-get? timelocks { id: timelock-id }))
+
+(define-read-only (get-timelock-status (timelock-id uint))
+    (match (map-get? timelocks { id: timelock-id })
+        timelock-data (ok { 
+            expired: (>= stacks-block-height (get unlock-time timelock-data)),
+            blocks-remaining: (if (>= stacks-block-height (get unlock-time timelock-data)) 
+                u0 
+                (- (get unlock-time timelock-data) stacks-block-height)) })
+        err-timelock-not-found))
