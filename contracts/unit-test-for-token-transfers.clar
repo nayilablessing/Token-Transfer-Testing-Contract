@@ -8,6 +8,7 @@
 (define-constant err-contract-paused (err u104))
 (define-constant err-timelock-not-expired (err u105))
 (define-constant err-timelock-not-found (err u106))
+(define-constant err-batch-transfer-failed (err u107))
 
 (define-data-var token-name (string-ascii 32) "TEST")
 (define-data-var token-symbol (string-ascii 10) "TST")
@@ -153,3 +154,21 @@
                 u0 
                 (- (get unlock-time timelock-data) stacks-block-height)) })
         err-timelock-not-found))
+
+(define-private (transfer-to-recipient (recipient-data { recipient: principal, amount: uint }))
+    (ft-transfer? test-token (get amount recipient-data) tx-sender (get recipient recipient-data)))
+
+(define-public (batch-transfer (recipients (list 200 { recipient: principal, amount: uint })))
+    (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (match (fold transfer-to-recipient-iter recipients (ok u0))
+            success (ok success)
+            error err-batch-transfer-failed)))
+
+(define-private (transfer-to-recipient-iter (recipient-data { recipient: principal, amount: uint }) (previous-result (response uint uint)))
+    (match previous-result
+        success-value 
+            (match (transfer-to-recipient recipient-data)
+                transfer-success (ok (+ success-value u1))
+                transfer-error (err transfer-error))
+        error-value (err error-value)))
