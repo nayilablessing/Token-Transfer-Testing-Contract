@@ -1,6 +1,6 @@
 (define-fungible-token test-token)
 
-(define-constant contract-owner tx-sender)
+(define-data-var contract-owner principal tx-sender)
 (define-constant err-owner-only (err u100))
 (define-constant err-insufficient-balance (err u101))
 (define-constant err-invalid-amount (err u102))
@@ -17,6 +17,7 @@
 (define-data-var total-supply uint u0)
 (define-data-var contract-paused bool false)
 (define-data-var timelock-counter uint u0)
+(define-data-var pending-owner (optional principal) none)
 
 (define-map allowances 
     { owner: principal, spender: principal } 
@@ -31,7 +32,7 @@
                          (decimals uint)
                          (uri (optional (string-utf8 256))))
     (begin
-        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (is-eq tx-sender (var-get contract-owner)) err-owner-only)
         (var-set token-name name)
         (var-set token-symbol symbol)
         (var-set token-decimals decimals)
@@ -40,7 +41,7 @@
 
 (define-public (mint (amount uint) (recipient principal))
     (begin
-        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (is-eq tx-sender (var-get contract-owner)) err-owner-only)
         (asserts! (> amount u0) err-invalid-amount)
         (try! (ft-mint? test-token amount recipient))
         (var-set total-supply (+ (var-get total-supply) amount))
@@ -108,18 +109,39 @@
 
 (define-public (pause-contract)
     (begin
-        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (is-eq tx-sender (var-get contract-owner)) err-owner-only)
         (var-set contract-paused true)
         (ok true)))
 
 (define-public (unpause-contract)
     (begin
-        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (is-eq tx-sender (var-get contract-owner)) err-owner-only)
         (var-set contract-paused false)
         (ok true)))
 
 (define-read-only (is-paused)
     (ok (var-get contract-paused)))
+
+(define-read-only (get-owner)
+    (ok (var-get contract-owner)))
+
+(define-read-only (get-pending-owner)
+    (ok (var-get pending-owner)))
+
+(define-public (propose-owner (new-owner principal))
+    (begin
+        (asserts! (is-eq tx-sender (var-get contract-owner)) err-owner-only)
+        (var-set pending-owner (some new-owner))
+        (ok true)))
+
+(define-public (accept-ownership)
+    (let ((po (var-get pending-owner)))
+        (begin
+            (asserts! (is-some po) err-not-authorized)
+            (asserts! (is-eq tx-sender (unwrap! po err-not-authorized)) err-not-authorized)
+            (var-set contract-owner tx-sender)
+            (var-set pending-owner none)
+            (ok true))))
 
 (define-public (create-timelock (recipient principal) (amount uint) (unlock-blocks uint))
     (let ((timelock-id (var-get timelock-counter))
